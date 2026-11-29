@@ -1,0 +1,78 @@
+name: CI/CD Laravel ke Minikube GCP
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Ambil kode terbaru dari GitHub
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      # 2. Login ke Docker Hub
+      - name: Login ke Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # 3. Build Image & Push ke Docker Hub
+      - name: Build dan Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/app-laravel:latest
+            ${{ secrets.DOCKERHUB_USERNAME }}/app-laravel:${{ github.sha }}
+
+      # 4. Kirim folder k8s/ terbaru ke VM GCP lewat SCP
+      - name: Salin file YAML Kubernetes ke VM
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USERNAME }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          source: "k8s/*"
+          target: "/home/${{ secrets.VM_USERNAME }}/laravel-k8s"
+
+      # 5. Jalankan kubectl apply & restart deployment di VM GCP
+      - name: Deploy ke Minikube di VM GCP
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.VM_HOST }}
+          username: ${{ secrets.VM_USERNAME }}
+          key: ${{ secrets.VM_SSH_KEY }}
+          script: |
+            export KUBECONFIG=/home/${{ secrets.VM_USERNAME }}/.kube/config
+            cd /home/${{ secrets.VM_USERNAME }}/laravel-k8s
+            kubectl apply -f k8s/database.yaml
+            kubectl apply -f k8s/deployment.yaml
+            kubectl rollout restart deployment/laravel-app-deployment
+
+
+
+
+
+#Apa yang Terjadi Saat Anda git push Pertama Kali?
+#
+#1. GitHub merakit kode Laravel + Dockerfile menjadi image dan mengunggahnya ke Docker Hub.
+#2. GitHub mengirim folder k8s/ ke VM GCP Anda.
+#3. GitHub menjalankan kubectl apply -f k8s/database.yaml (membuat MySQL dari nol jika belum ada, atau membiarkannya tetap utuh jika sudah ada).
+#4. GitHub menjalankan kubectl apply -f k8s/deployment.yaml dan rollout restart sehingga Pod Laravel langsung menarik image terbaru dari Docker Hub #tanpa downtime.
+#5. Anda hanya perlu menjalankan migrasi database satu kali di awal (kubectl exec -it deploy/laravel-app-deployment -c kontainer-laravel -- php #artisan migrate).
+
+
+#Apa Efeknya pada Push ke-2, ke-3, dan Seterusnya?
+#
+#Anda tidak perlu khawatir pipeline tersebut merusak data atau mengulang semuanya dari nol:
+#• Langkah 1 & 2 (Build & Push Image + Kirim Folder k8s/): GitHub merakit kode Laravel terbaru Anda dan menimpa file YAML di VM jika ada perubahan #konfigurasi.
+#• Langkah 3 (kubectl apply -f k8s/database.yaml): Kubernetes mendeteksi bahwa db-laravel dan data-mysql-pvc sudah ada dan tidak berubah—sehingga #database tidak di-restart dan seluruh data tetap aman 100%.
+#• Langkah 4 (kubectl apply -f k8s/deployment.yaml & rollout restart): Kubernetes langsung mengganti Pod Laravel lama dengan Pod Laravel baru yang #memakai image terbaru hasil push Anda secara bergantian (rolling update tanpa downtime).
+#• Langkah 5 (Migrasi Database): Cukup Anda jalankan manual jika pada push tersebut Anda memang baru saja membuat file migration baru di Laravel.

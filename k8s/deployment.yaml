@@ -1,0 +1,145 @@
+# ==========================================
+# 1. CONFIGMAP (Env Laravel + Config Nginx)
+# ==========================================
+#apiVersion: v1
+#kind: ConfigMap
+#metadata:
+#  name: laravel-env-config
+#data:
+#  APP_ENV: "production"
+#  APP_DEBUG: "false"
+#  DB_CONNECTION: "mysql"
+#  DB_HOST: "db-laravel"
+#  DB_PORT: "3306"
+#  DB_DATABASE: "laravel_db"
+#  DB_USERNAME: "root"
+#---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-config
+data:
+  default.conf: |
+    server {
+        listen 80 default_server;
+        root /var/www/html/public;
+        index index.php index.html;
+        server_name _;
+
+        location / {
+            try_files $uri $uri/ /index.php?$query_string;
+        }
+
+        location ~ \.php$ {
+            fastcgi_pass 127.0.0.1:9000;
+            fastcgi_index index.php;
+            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            include fastcgi_params;
+        }
+
+        location ~ /\.ht {
+            deny all;
+        }
+    }
+
+# ==========================================
+# 2. DEPLOYMENT LARAVEL + NGINX (1 POD)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: laravel-app-deployment
+spec:
+  replicas: 2   # <-- Otomatis jalan 2 replika (Zero-Downtime saat CI/CD update)
+  selector:
+    matchLabels:
+      app: web-nginx
+  template:
+    metadata:
+      labels:
+        app: web-nginx
+    spec:
+      # Menyalin folder public dari image baru ke shared volume
+      initContainers:
+        - name: copy-public
+          image: rezamarkus/app-laravel:latest
+          imagePullPolicy: Always
+          command: ["sh", "-c", "cp -r /var/www/html/public/* /shared-public/"]
+          volumeMounts:
+            - name: public-files
+              mountPath: /shared-public
+
+      containers:
+        # Kontainer PHP-FPM (Laravel)
+        - name: kontainer-laravel
+          image: rezamarkus/app-laravel:latest
+          imagePullPolicy: Always
+          envFrom:
+            #- configMapRef:
+            #    name: laravel-env-config
+            - secretRef:
+                name: laravel-secret   # <-- Diambil dari Secret di cluster VM
+          ports:
+            - containerPort: 9000
+          volumeMounts:
+            - name: laravel-storage
+              mountPath: /var/www/html/storage/app/public
+
+        # Kontainer Web Server Nginx
+        - name: web-nginx
+          image: nginx:alpine
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: nginx-conf-volume
+              mountPath: /etc/nginx/conf.d
+            - name: public-files
+              mountPath: /var/www/html/public
+
+      volumes:
+        - name: nginx-conf-volume
+          configMap:
+            name: nginx-config
+        - name: public-files
+          emptyDir: {}
+        - name: laravel-storage
+          persistentVolumeClaim:
+            claimName: laravel-storage-pvc
+
+# ==========================================
+# 3. PVC STORAGE UPLOAD & SERVICE AKSES
+# ==========================================
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: laravel-storage-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-nginx
+spec:
+  type: NodePort
+  selector:
+    app: web-nginx
+  ports:
+    - port: 80
+      targetPort: 80
+
+
+
+
+#BUATKAN SECRET BERIKUT :
+#kubectl create secret generic laravel-secret \
+#  --from-literal=DB_PASSWORD=FOEFOEWIEWH \
+#  --from-literal=APP_KEY=base64:ISI_DENGAN_APP_KEY_SENDIRI
+
+

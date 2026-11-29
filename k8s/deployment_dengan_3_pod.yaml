@@ -1,0 +1,206 @@
+# ==========================================
+# 1. DATABASE (Deployment replicas: 1 + Recreate)
+# ==========================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-mysql-pvc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi          # Tetap 1Gi agar kompatibel dengan PVC lama Anda (bisa dinaikkan ke 5Gi jika PVC lama dihapus)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: db-laravel
+spec:
+  replicas: 1               # Database wajib 1 replika untuk PVC ReadWriteOnce
+  strategy:
+    type: Recreate          # Matikan container lama dulu baru nyalakan yang baru agar data aman
+  selector:
+    matchLabels:
+      app: db-laravel
+  template:
+    metadata:
+      labels:
+        app: db-laravel
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "300m"
+              ephemeral-storage: "512Mi"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+              ephemeral-storage: "1Gi"
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              value: "Rahasia123!"
+            - name: MYSQL_DATABASE
+              value: "laravel_app"
+            - name: MYSQL_USER
+              value: "laravel_user"
+            - name: MYSQL_PASSWORD
+              value: "Rahasia123!"
+          ports:
+            - containerPort: 3306
+          volumeMounts:
+            - name: mysql-storage
+              mountPath: /var/lib/mysql
+      volumes:
+        - name: mysql-storage
+          persistentVolumeClaim:
+            claimName: data-mysql-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: db-laravel          # Tetap menjadi DB_HOST=db-laravel
+spec:
+  selector:
+    app: db-laravel
+  ports:
+    - port: 3306
+      targetPort: 3306
+
+# ==========================================
+# 2. LARAVEL PHP-FPM (Deployment + Rolling Update + Scaling)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kontainer-laravel
+spec:
+  replicas: 3               # <-- Cukup ubah angka ini untuk scaling (misal: 1, 3, atau 5)
+  strategy:
+    type: RollingUpdate     # <-- Kunci Zero Downtime saat update kode v1 -> v2
+    rollingUpdate:
+      maxUnavailable: 0     # Tidak boleh ada Pod yang mati sebelum Pod baru siap
+      maxSurge: 1           # Maksimal membuat 1 Pod ekstra sementara saat proses update
+  selector:
+    matchLabels:
+      app: kontainer-laravel
+  template:
+    metadata:
+      labels:
+        app: kontainer-laravel
+    spec:
+      containers:
+        - name: php-fpm
+          image: laravel-app:v1
+          imagePullPolicy: Never
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+              ephemeral-storage: "512Mi"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+              ephemeral-storage: "1Gi"
+          volumeMounts:
+            - name: laravel-logs-vol
+              mountPath: /var/www/html/storage/logs
+          env:
+            - name: APP_KEY
+              value: "base64:UbCXMdtgN3inn17tfM6R0PkYJ8I/Qa2Wld8KrQl9jjM="
+            - name: DB_CONNECTION
+              value: "mysql"
+            - name: DB_HOST
+              value: "db-laravel"
+            - name: DB_PORT
+              value: "3306"
+            - name: DB_DATABASE
+              value: "laravel_db"
+            - name: DB_USERNAME
+              value: "root"
+            - name: DB_PASSWORD
+              value: "rahasia"
+          ports:
+            - containerPort: 9000
+      volumes:
+        - name: laravel-logs-vol
+          hostPath:
+            path: /mnt/laravel-logs
+            type: Directory
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kontainer-laravel   # Tetap menjadi fastcgi_pass kontainer-laravel:9000
+spec:
+  selector:
+    app: kontainer-laravel
+  ports:
+    - port: 9000
+      targetPort: 9000
+
+# ==========================================
+# 3. WEB SERVER NGINX (Deployment)
+# ==========================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-nginx
+spec:
+  replicas: 1               # Bisa dinaikkan ke 2 jika trafik web sangat tinggi
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: web-nginx
+  template:
+    metadata:
+      labels:
+        app: web-nginx
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:alpine
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "100m"
+              ephemeral-storage: "256Mi"
+            limits:
+              memory: "128Mi"
+              cpu: "250m"
+              ephemeral-storage: "512Mi"
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: nginx-conf-volume
+              mountPath: /etc/nginx/conf.d
+            - name: public-assets-volume
+              mountPath: /var/www/html/public
+      volumes:
+        - name: nginx-conf-volume
+          configMap:
+            name: nginx-config
+        - name: public-assets-volume
+          hostPath:
+            path: /mnt/laravel-public
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-nginx
+spec:
+  type: NodePort
+  selector:
+    app: web-nginx
+  ports:
+    - port: 80
+      targetPort: 80
