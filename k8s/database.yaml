@@ -27,13 +27,33 @@ spec:
         - name: mysql
           image: mysql:8.0
           env:
+            #- name: MYSQL_ROOT_PASSWORD
+            #  valueFrom:
+            #    secretKeyRef:
+            #      name: laravel-secret
+            #      key: DB_PASSWORD
+            #- name: MYSQL_DATABASE
+            #  value: "laravel_db"
             - name: MYSQL_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: laravel-secret
                   key: DB_PASSWORD
             - name: MYSQL_DATABASE
-              value: "laravel_db"
+              valueFrom:
+                secretKeyRef:
+                  name: laravel-secret
+                  key: DB_DATABASE      # <-- Otomatis baca DB_DATABASE dari .env.laravel
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: laravel-secret
+                  key: DB_USERNAME      # <-- Otomatis baca DB_USERNAME dari .env.laravel
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: laravel-secret
+                  key: DB_PASSWORD      # <-- Otomatis baca DB_PASSWORD dari .env.laravel
           ports:
             - containerPort: 3306
           volumeMounts:
@@ -54,3 +74,8 @@ spec:
   ports:
     - port: 3306
       targetPort: 3306
+
+
+
+
+
