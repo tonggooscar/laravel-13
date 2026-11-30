@@ -18,7 +18,7 @@ jobs:
       - name: Setup PHP & Jalankan Test Laravel
         uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
       - name: Install Dependencies & Run Test
         run: |
           cp .env.example .env
