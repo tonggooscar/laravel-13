@@ -1,58 +1,58 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Voucher Murah - Web App (Laravel 13 + Kubernetes CI/CD)
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Aplikasi web pemesanan voucher digital berbasis Laravel 13 yang di-deploy ke Google Cloud Platform (GCP) menggunakan Kubernetes (Minikube) dengan otomatisasi pipeline CI/CD penuh lewat GitHub Actions.
 
-## About Laravel
+**Live URL:** http://34.21.159.99
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Arsitektur Sistem
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Sistem berjalan menggunakan pola **2-Tier Architecture** di dalam cluster Kubernetes:
+1. **Application Tier (`laravel-app-deployment`):** Terdiri dari 2 replika Pod yang masing-masing berisi kontainer **Nginx** (reverse proxy port 80) dan **PHP-FPM Laravel 13** (port 9000) yang berbagi folder `public/` melalui `emptyDir` serta menyimpan file upload lewat `PersistentVolumeClaim`.
+2. **Database Tier (`db-laravel`):** Menggunakan **MySQL 8.0** yang terhubung secara internal melalui ClusterIP Service (`db-laravel:3306`) dengan penyimpanan permanen (`data-mysql-pvc`).
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Fitur Teknis & Implementasi
 
-## Learning Laravel
+* **CI/CD Otomatis (`.github/workflows/ci-cd.yml`):** Setiap *push* ke branch `main` otomatis menjalankan:
+  1. *Automated Testing* (`php artisan test`) menggunakan PHP 8.4 dan SQLite in-memory.
+  2. *Build & Push* Docker Image ke Docker Hub (`rezamarkus/app-laravel:latest`).
+  3. Pengiriman manifest Kubernetes via SCP dan pembaruan cluster via SSH (*zero-downtime rollout restart*).
+* **Keamanan Kredensial:** Tidak ada password atau `APP_KEY` yang ditulis di dalam kode. Seluruh variabel sensitif dikelola lewat **GitHub Secrets** dan **Kubernetes Secret (`laravel-secret`)**.
+* **Autoscaling (`k8s/hpa.yaml`):** Menggunakan *Horizontal Pod Autoscaler* (HPA) untuk menyesuaikan jumlah Pod Laravel secara otomatis (minimal 2, maksimal 5 replika) jika beban CPU melewati 70%.
+* **Monitoring & Logging:** Menggunakan *Kubernetes Dashboard* + *Metrics Server* untuk memantau CPU/RAM cluster secara visual serta `kubectl logs` untuk pelacakan log kontainer.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+## Struktur Direktori Utama
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```text
+├── .github/workflows/
+│   └── ci-cd.yml           # Pipeline CI/CD (Test, Build, Push, Deploy)
+├── k8s/
+│   ├── database.yaml       # Deployment, Service & PVC MySQL 8.0
+│   ├── deployment.yaml     # ConfigMap Nginx, Deployment Laravel+Nginx & Service
+│   └── hpa.yaml            # Horizontal Pod Autoscaler (2 - 5 replika)
+├── Dockerfile              # Image PHP 8.4-FPM + ekstensi Laravel
+└── tests/                  # Feature & Unit test Laravel
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+## Cara Menjalankan di Server Baru (Deployment Manual)
 
-## Contributing
+1. Buat objek `Secret` dari file `.env` produksi di cluster Kubernetes:
+   ```bash
+   kubectl create secret generic laravel-secret --from-env-file=.env.laravel
+   ```
+2. Terapkan seluruh manifest Kubernetes:
+   ```bash
+   kubectl apply -f k8s/database.yaml
+   kubectl apply -f k8s/deployment.yaml
+   kubectl apply -f k8s/hpa.yaml
+   ```
+3. Jalankan migrasi dan pengisian data awal database:
+   ```bash
+   kubectl exec -it deploy/laravel-app-deployment -c kontainer-laravel -- php artisan migrate --force
+   kubectl exec -it deploy/laravel-app-deployment -c kontainer-laravel -- php artisan db:seed --force
+   ```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Dokumentasi & Monitoring
 
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+* **Aplikasi Live:** `http://34.21.159.99`
+* **Dashboard Monitoring:** Kubernetes Dashboard aktif berjalan di cluster untuk memantau kesehatan Pod dan pemakaian resource.
+*(Catatan: Silakan tempelkan screenshot aplikasi live & dashboard monitoring di bagian ini)*
