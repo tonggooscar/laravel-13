@@ -13,6 +13,18 @@ jobs:
       # 1. Ambil kode terbaru dari GitHub
       - name: Checkout kode
         uses: actions/checkout@v4
+        
+      # 1B. Tahap TEST: Cek sintaks PHP & jalankan unit test Laravel
+      - name: Setup PHP & Jalankan Test Laravel
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: Install Dependencies & Run Test
+        run: |
+          cp .env.example .env
+          composer install --no-interaction --prefer-dist
+          php artisan key:generate
+          php artisan test
 
       # 2. Login ke Docker Hub
       - name: Login ke Docker Hub
